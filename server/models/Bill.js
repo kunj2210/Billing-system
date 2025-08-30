@@ -16,6 +16,12 @@ const billItemSchema = new mongoose.Schema({
         required: true,
         min: 0
     },
+    taxPerUnit: {
+        type: Number,
+        required: false,
+        min: 0,
+        default: 0
+    },
     total: {
         type: Number,
         required: true,
@@ -26,8 +32,8 @@ const billItemSchema = new mongoose.Schema({
 const billSchema = new mongoose.Schema({
     billNumber: {
         type: String,
-        required: true,
-        unique: true
+        unique: true,
+        required: false
     },
     customer: {
         type: mongoose.Schema.Types.ObjectId,
@@ -39,6 +45,18 @@ const billSchema = new mongoose.Schema({
         type: Number,
         required: true,
         min: 0
+    },
+    discount: {
+        type: Number,
+        required: false,
+        min: 0,
+        default: 0
+    },
+    receivedAmount: {
+        type: Number,
+        required: false,
+        min: 0,
+        default: 0
     },
     billType: {
         type: String,
@@ -59,18 +77,6 @@ const billSchema = new mongoose.Schema({
         type: String,
         trim: true
     }
-});
-
-// Generate bill number before saving
-billSchema.pre('save', async function(next) {
-    if (!this.billNumber) {
-        const date = new Date();
-        const year = date.getFullYear().toString().slice(-2);
-        const month = (date.getMonth() + 1).toString().padStart(2, '0');
-        const count = await this.constructor.countDocuments();
-        this.billNumber = `BILL-${year}${month}-${(count + 1).toString().padStart(4, '0')}`;
-    }
-    next();
 });
 
 module.exports = mongoose.model('Bill', billSchema); 

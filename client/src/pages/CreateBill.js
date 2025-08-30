@@ -36,6 +36,9 @@ import {
   alpha
 } from '@mui/material';
 import { InputAdornment } from '@mui/material';
+import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
+import { DatePicker } from '@mui/x-date-pickers/DatePicker';
+import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import {
   Add as AddIcon,
   Delete as DeleteIcon,
@@ -55,6 +58,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
 function CreateBill() {
+  const navigate = useNavigate();
   const [customers, setCustomers] = useState([]);
   const [products, setProducts] = useState([]);
   const [selectedCustomer, setSelectedCustomer] = useState('');
@@ -63,12 +67,47 @@ function CreateBill() {
   const [receivedAmount, setReceivedAmount] = useState(0);
   const [dueBalance, setDueBalance] = useState(0);
   const [notes, setNotes] = useState('');
+  const [invoiceDate, setInvoiceDate] = useState(new Date());
   const [businessInfo, setBusinessInfo] = useState({
     name: 'R.K TEX FEB',
     address: '69, Sachin GIDC, Surat',
     phone: '1234567890',
     gstNumber: '24AKPPP1343N1Z0',
   });
+
+  // Form persistence
+  const saveFormToStorage = () => {
+    const formData = {
+      selectedCustomer,
+      billItems,
+      discount,
+      receivedAmount,
+      notes,
+      invoiceDate: invoiceDate.toISOString()
+    };
+    localStorage.setItem('createBillForm', JSON.stringify(formData));
+  };
+
+  const loadFormFromStorage = () => {
+    try {
+      const saved = localStorage.getItem('createBillForm');
+      if (saved) {
+        const formData = JSON.parse(saved);
+        setSelectedCustomer(formData.selectedCustomer || '');
+        setBillItems(formData.billItems || [{ productId: '', quantity: 1, pricePerUnit: 0, taxPerUnit: 0 }]);
+        setDiscount(formData.discount || 0);
+        setReceivedAmount(formData.receivedAmount || 0);
+        setNotes(formData.notes || '');
+        setInvoiceDate(formData.invoiceDate ? new Date(formData.invoiceDate) : new Date());
+      }
+    } catch (error) {
+      console.error('Error loading form data:', error);
+    }
+  };
+
+  const clearFormStorage = () => {
+    localStorage.removeItem('createBillForm');
+  };
 
   useEffect(() => {
     const fetchData = async () => {
@@ -79,12 +118,19 @@ function CreateBill() {
         ]);
         setCustomers(customersRes.data);
         setProducts(productsRes.data);
+        // Load saved form data after products/customers are loaded
+        loadFormFromStorage();
       } catch (error) {
         console.error('Error fetching data:', error);
       }
     };
     fetchData();
   }, []);
+
+  // Save form data whenever it changes
+  useEffect(() => {
+    saveFormToStorage();
+  }, [selectedCustomer, billItems, discount, receivedAmount, notes, invoiceDate]);
 
   const handleCustomerChange = (event) => {
     setSelectedCustomer(event.target.value);
@@ -117,28 +163,54 @@ function CreateBill() {
     setBillItems(newItems);
   };
 
+  const calculateGSTFromItems = () => {
+    return billItems.reduce((sum, item) => {
+      const quantity = Number(item.quantity) || 0;
+      const taxPerUnit = Number(item.taxPerUnit) || 0;
+      return sum + quantity * taxPerUnit;
+    }, 0);
+  };
+
   const calculateTotal = () => {
-    const itemsTotal = billItems.reduce((sum, item) => sum + (item.quantity * item.pricePerUnit), 0);
-    const gstAmount = itemsTotal * 0.18; // 18% GST
-    return itemsTotal + gstAmount;
+    const subtotal = calculateSubTotal();
+    const discountAmount = Number(discount) || 0;
+    return subtotal - discountAmount;
   };
 
   const calculateSubTotal = () => {
-    return billItems.reduce((sum, item) => sum + (item.quantity * item.pricePerUnit), 0);
+    return billItems.reduce((sum, item) => {
+      const quantity = Number(item.quantity) || 0;
+      const pricePerUnit = Number(item.pricePerUnit) || 0;
+      const taxPerUnit = Number(item.taxPerUnit) || 0;
+      return sum + quantity * (pricePerUnit + taxPerUnit);
+    }, 0);
   };
 
   const calculateGST = () => {
-    const subtotal = calculateSubTotal();
-    return subtotal * 0.18; // 18% GST
+    return calculateGSTFromItems();
   };
 
   const handleGeneratePDF = () => {
-    if (!selectedCustomer) return;
+    if (!selectedCustomer) {
+      setSnackbar({
+        open: true,
+        message: 'Please select a customer before generating PDF',
+        severity: 'warning'
+      });
+      return;
+    }
     
     const customer = customers.find(c => c._id === selectedCustomer);
-    if (!customer) return;
+    if (!customer) {
+      setSnackbar({
+        open: true,
+        message: 'Customer not found',
+        severity: 'error'
+      });
+      return;
+    }
     
-    const doc = new jsPDF('landscape'); // Changed to landscape orientation for better fit
+    const doc = new jsPDF(); // Back to portrait orientation for better readability
     
     // Set document properties
     doc.setProperties({
@@ -149,24 +221,24 @@ function CreateBill() {
       creator: businessInfo.name
     });
     
-    // Business Info - Fixed Header with GST information - OPTIMIZED FOR LANDSCAPE
+    // Business Info - Fixed Header with GST information - OPTIMIZED FOR PORTRAIT
     doc.setLineWidth(0.5);
-    doc.rect(10, 10, 277, 25); // Adjusted for landscape: width 277mm, height 25mm
+    doc.rect(10, 10, 180, 35); // Reduced width to 180mm for better page fit
     
     // Business name - Fixed alignment with adjusted Y position to ensure it's inside the box
-    doc.setFontSize(16);
+    doc.setFontSize(13); // Slightly reduced font size for better fit
     doc.setFont(undefined, 'bold');
-    doc.text(businessInfo.name, 148.5, 20, { align: 'center' }); // Centered at 148.5 (277/2 + 10)
+    doc.text(businessInfo.name, 100, 22, { align: 'center' }); // Centered at 100 (180/2 + 10)
     
     // Address and GST info - Adjusted Y positions to fit within the header box
-    doc.setFontSize(10);
+    doc.setFontSize(9); // Reduced font size slightly
     doc.setFont(undefined, 'normal');
-    doc.text(businessInfo.address, 148.5, 27, { align: 'center' }); // Centered
-    doc.text(`Contact: ${businessInfo.phone}`, 148.5, 32, { align: 'center' }); // Centered
-    doc.text(`GSTIN: ${businessInfo.gstNumber}`, 148.5, 37, { align: 'center' }); // Centered
+    doc.text(businessInfo.address, 100, 29, { align: 'center' }); // Centered
+    doc.text(`Contact: ${businessInfo.phone}`, 100, 34, { align: 'center' }); // Centered
+    doc.text(`GSTIN: ${businessInfo.gstNumber}`, 100, 39, { align: 'center' }); // Centered
 
     // Bill To section - Adjusted Y position to accommodate larger header
-    let y = 50;
+    let y = 45;
     doc.setFontSize(12);
     doc.setFont(undefined, 'bold');
     doc.text('BILL TO', 15, y);
@@ -187,27 +259,27 @@ function CreateBill() {
     doc.text('Invoice Date', 140, y + 12);
     doc.text(new Date().toLocaleDateString(), 180, y + 12);
 
-    // Predefined Table Structure - OPTIMIZED FOR LANDSCAPE ORIENTATION
-    y = 50; // Adjusted Y position for landscape layout
+    // Predefined Table Structure - OPTIMIZED FOR PORTRAIT ORIENTATION
+    y = 90; // Adjusted Y position for portrait layout
     const tableStartY = y;
-    const rowHeight = 7; // Reduced row height from 8 to 7 to fit more content on page
-    // Adjusted column widths and positions for landscape orientation
-    const colWidths = [20, 100, 25, 35, 35, 40]; // Total = 255 (optimized for landscape)
-    const colPositions = [15, 35, 135, 160, 195, 230]; // Adjusted for landscape width
+    const rowHeight = 8; // Increased row height for better readability
+    // Adjusted column widths and positions for portrait orientation - FIXED FOR PAGE FIT
+    const colWidths = [15, 60, 20, 25, 25, 20]; // Total = 165 (optimized for page fit)
+    const colPositions = [15, 30, 90, 110, 135, 160]; // Adjusted for page fit
 
     // Table Header - BLACK AND WHITE
     doc.setFillColor(0, 0, 0); // Changed to black
-    doc.rect(15, y, 255, rowHeight, 'F'); // Adjusted width for landscape orientation
+    doc.rect(15, y, 165, rowHeight, 'F'); // Adjusted width for page fit
     doc.setTextColor(255, 255, 255); // White text
     doc.setFont(undefined, 'bold');
     doc.setFontSize(9);
     
-    doc.text('Sr. No.', colPositions[0] + 10, y + 5, { align: 'center' });
-    doc.text('Items', colPositions[1] + 50, y + 5, { align: 'center' });
-    doc.text('Quantity', colPositions[2] + 12.5, y + 5, { align: 'center' });
-    doc.text('Price / Unit', colPositions[3] + 17.5, y + 5, { align: 'center' });
-    doc.text('Tax / Unit', colPositions[4] + 17.5, y + 5, { align: 'center' });
-    doc.text('Amount', colPositions[5] + 20, y + 5, { align: 'center' });
+    doc.text('Sr. No.', colPositions[0] + 7.5, y + 5, { align: 'center' });
+    doc.text('Items', colPositions[1] + 30, y + 5, { align: 'center' });
+    doc.text('Quantity', colPositions[2] + 10, y + 5, { align: 'center' });
+    doc.text('Price/Unit', colPositions[3] + 12.5, y + 5, { align: 'center' });
+    doc.text('Tax/Unit', colPositions[4] + 12.5, y + 5, { align: 'center' });
+    doc.text('Amount', colPositions[5] + 10, y + 5, { align: 'center' });
 
     y += rowHeight;
 
@@ -216,13 +288,24 @@ function CreateBill() {
     doc.setFont(undefined, 'normal');
     doc.setFontSize(9);
 
-    const validItems = billItems.filter(item => item.productId && item.quantity > 0);
+    const validItems = billItems.filter(item => item.productId && item.quantity > 0 && item.pricePerUnit > 0);
+    
+    // If no valid items, show a message
+    if (validItems.length === 0) {
+      setSnackbar({
+        open: true,
+        message: 'Please add at least one product to the bill before generating PDF',
+        severity: 'warning'
+      });
+      return;
+    }
 
-    // Draw 10 empty rows with borders (optimized for landscape)
-    for (let i = 0; i < 10; i++) {
+    // Draw rows based on actual items (minimum 3 rows for better appearance)
+    const numRows = Math.max(validItems.length, 3);
+    for (let i = 0; i < numRows; i++) {
       // Row border
       doc.setLineWidth(0.3);
-      doc.rect(15, y, 255, rowHeight); // Adjusted width for landscape
+      doc.rect(15, y, 165, rowHeight); // Adjusted width for page fit
     
       // Column separators
       for (let j = 1; j < colPositions.length; j++) {
@@ -237,26 +320,29 @@ function CreateBill() {
         const price = Number(item.pricePerUnit) || 0;
         const tax = Number(item.taxPerUnit) || 0;
         const total = quantity * price + quantity * tax;
+        
+        // Debug logging
+        console.log('Item data:', { item, product, quantity, price, tax, total });
 
         // Sr. No.
-        doc.text((i + 1).toString(), colPositions[0] + 10, y + 5, { align: 'center' });
+        doc.text((i + 1).toString(), colPositions[0] + 7.5, y + 5, { align: 'center' });
         
-        // Item name - truncate if too long (increased limit for landscape)
+        // Item name - truncate if too long (optimized for page fit)
         const itemName = product?.name || '';
-        const truncatedName = itemName.length > 35 ? itemName.substring(0, 35) + '...' : itemName;
+        const truncatedName = itemName.length > 20 ? itemName.substring(0, 20) + '...' : itemName;
         doc.text(truncatedName, colPositions[1] + 2, y + 5);
         
         // Quantity
-        doc.text(quantity.toString(), colPositions[2] + 12.5, y + 5, { align: 'center' });
+        doc.text(quantity.toString(), colPositions[2] + 10, y + 5, { align: 'center' });
         
         // Price - better formatting and centering
-        doc.text(`Rs. ${price.toFixed(2)}`, colPositions[3] + 32.5, y + 5, { align: 'right' });
+        doc.text(`Rs. ${price.toFixed(2)}`, colPositions[3] + 22.5, y + 5, { align: 'right' });
         
         // Tax - better formatting and centering
-        doc.text(`Rs. ${tax.toFixed(2)}`, colPositions[4] + 32.5, y + 5, { align: 'right' });
+        doc.text(`Rs. ${tax.toFixed(2)}`, colPositions[4] + 22.5, y + 5, { align: 'right' });
         
         // Amount - better formatting and centering
-        doc.text(`Rs. ${total.toFixed(2)}`, colPositions[5] + 38, y + 5, { align: 'right' });
+        doc.text(`Rs. ${total.toFixed(2)}`, colPositions[5] + 18, y + 5, { align: 'right' });
       }
 
       y += rowHeight;
@@ -291,19 +377,19 @@ function CreateBill() {
       // Draw row background - BLACK AND WHITE
       if (row.isBold) {
         doc.setFillColor(0, 0, 0); // Black background for important rows
-        doc.rect(15, y, 255, rowHeight, 'F');
+        doc.rect(15, y, 165, rowHeight, 'F');
         doc.setTextColor(255, 255, 255); // White text
       } else {
         doc.setFillColor(245, 245, 245); // Light gray background
-        doc.rect(15, y, 255, rowHeight, 'F');
+        doc.rect(15, y, 165, rowHeight, 'F');
         doc.setTextColor(0, 0, 0); // Black text
       }
       
       // Draw borders
       doc.setLineWidth(0.3);
       doc.setDrawColor(0, 0, 0);
-      doc.rect(15, y, 255, rowHeight);
-      doc.line(200, y, 200, y + rowHeight); // Separator line (adjusted for landscape)
+      doc.rect(15, y, 165, rowHeight);
+      doc.line(120, y, 120, y + rowHeight); // Separator line (adjusted for page fit)
       
       // Set font
       doc.setFont(undefined, row.isBold ? 'bold' : 'normal');
@@ -312,8 +398,8 @@ function CreateBill() {
       // Label
       doc.text(row.label, 20, y + 5);
       
-      // Value - CENTERED IN COLUMN
-      doc.text(`Rs. ${row.value}`, 198, y + 5, { align: 'right' });
+              // Value - CENTERED IN COLUMN
+        doc.text(`Rs. ${row.value}`, 175, y + 5, { align: 'right' });
 
       y += rowHeight;
     });
@@ -326,7 +412,7 @@ function CreateBill() {
     doc.text('Authorised Signatory For', 160, y + 5); // Adjusted Y position
     doc.setFont(undefined, 'bold');
     // Ensure business name fits on page by limiting text width and positioning
-    const maxWidth = 50; // Increased maximum width from 40 to 50 mm for business name
+    const maxWidth = 60; // Increased maximum width for business name to ensure full visibility
     doc.text(businessInfo.name, 160, y + 12, { maxWidth: maxWidth, align: 'center' }); // Added center alignment
     
     // Save the PDF with customer name and date
@@ -355,12 +441,51 @@ function CreateBill() {
   const handleSaveBill = async () => {
     setLoading(true);
     try {
-      // Save bill logic would go here
-      setSnackbar({
-        open: true,
-        message: 'Bill saved successfully!',
-        severity: 'success'
-      });
+      if (!selectedCustomer) {
+        setSnackbar({ open: true, message: 'Please select a customer', severity: 'warning' });
+        setLoading(false);
+        return;
+      }
+
+      const validItems = billItems
+        .filter(item => item.productId && Number(item.quantity) > 0)
+        .map(item => ({
+          productId: item.productId,
+          quantity: Number(item.quantity) || 0,
+          pricePerUnit: Number(item.pricePerUnit) || 0,
+          taxPerUnit: Number(item.taxPerUnit) || 0,
+        }));
+
+      if (validItems.length === 0) {
+        setSnackbar({ open: true, message: 'Please add at least one valid item', severity: 'warning' });
+        setLoading(false);
+        return;
+      }
+
+      const payload = {
+        customerId: selectedCustomer,
+        items: validItems,
+        discount: Number(discount) || 0,
+        receivedAmount: Number(receivedAmount) || 0,
+        date: invoiceDate ? new Date(invoiceDate).toISOString() : undefined,
+        billType: 'sale',
+        paymentStatus: (Number(receivedAmount) || 0) >= (calculateTotal() || 0) ? 'paid' : ((Number(receivedAmount) || 0) > 0 ? 'partial' : 'pending'),
+        notes
+      };
+
+      const res = await axios.post('http://localhost:5000/api/bills', payload);
+      setSnackbar({ open: true, message: 'Bill saved successfully!', severity: 'success' });
+      
+      // Clear form and storage after successful save
+      clearFormStorage();
+      setSelectedCustomer('');
+      setBillItems([{ productId: '', quantity: 1, pricePerUnit: 0, taxPerUnit: 0 }]);
+      setDiscount(0);
+      setReceivedAmount(0);
+      setNotes('');
+      setInvoiceDate(new Date());
+      
+      navigate('/bills');
     } catch (error) {
       setSnackbar({
         open: true,
@@ -890,7 +1015,13 @@ function CreateBill() {
                 </Grid>
                 <Grid item xs={6}>
                   <Typography variant="body2" color="text.secondary">Date:</Typography>
-                  <Typography variant="body1" fontWeight="500">{new Date().toLocaleDateString()}</Typography>
+                  <LocalizationProvider dateAdapter={AdapterDateFns}>
+                    <DatePicker
+                      value={invoiceDate}
+                      onChange={(val) => setInvoiceDate(val)}
+                      renderInput={(params) => <TextField {...params} fullWidth size="small" />}
+                    />
+                  </LocalizationProvider>
                 </Grid>
               </Grid>
             </CardContent>
@@ -1199,7 +1330,7 @@ function CreateBill() {
                           />
                         </TableCell>
                         <TableCell sx={{ fontWeight: 500 }}>
-                          ₹{Number(item.quantity * item.pricePerUnit || 0).toLocaleString('en-IN', {
+                          ₹{Number((item.quantity || 0) * ((item.pricePerUnit || 0) + (item.taxPerUnit || 0)) || 0).toLocaleString('en-IN', {
                             minimumFractionDigits: 2,
                             maximumFractionDigits: 2
                           })}

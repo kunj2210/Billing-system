@@ -51,19 +51,43 @@ router.get('/:id', async (req, res) => {
 
 // Create bill
 router.post('/', async (req, res) => {
+    const items = req.body.items.map(item => ({
+        product: item.productId,
+        quantity: item.quantity,
+        pricePerUnit: item.pricePerUnit,
+        taxPerUnit: item.taxPerUnit || 0,
+        total: (item.quantity * (item.pricePerUnit + (item.taxPerUnit || 0)))
+    }));
+
+    const subtotal = items.reduce((sum, item) => sum + item.total, 0);
+    const discount = Number(req.body.discount) || 0;
+    const receivedAmount = Number(req.body.receivedAmount) || 0;
+    const totalAmount = Math.max(subtotal - discount, 0);
+
+    // Ensure billNumber exists to satisfy any lingering schema validators
+    let billNumber;
+    try {
+        const date = new Date(req.body.date || Date.now());
+        const year = date.getFullYear().toString().slice(-2);
+        const month = (date.getMonth() + 1).toString().padStart(2, '0');
+        const count = await Bill.countDocuments();
+        billNumber = `BILL-${year}${month}-${(count + 1).toString().padStart(4, '0')}`;
+    } catch (e) {
+        // Fallback simple number if counting fails
+        billNumber = `BILL-${Date.now()}`;
+    }
+
     const bill = new Bill({
         customer: req.body.customerId,
-        items: req.body.items.map(item => ({
-            product: item.productId,
-            quantity: item.quantity,
-            pricePerUnit: item.pricePerUnit,
-            total: item.quantity * item.pricePerUnit
-        })),
-        totalAmount: req.body.items.reduce((sum, item) => 
-            sum + (item.quantity * item.pricePerUnit), 0),
+        items,
+        totalAmount,
+        discount,
+        receivedAmount,
         billType: req.body.billType,
         paymentStatus: req.body.paymentStatus,
-        notes: req.body.notes
+        notes: req.body.notes,
+        date: req.body.date ? new Date(req.body.date) : undefined
+        , billNumber
     });
 
     try {
@@ -129,14 +153,20 @@ router.put('/:id', async (req, res) => {
         }
 
         // Update bill
-        bill.items = req.body.items.map(item => ({
+        const newItems = req.body.items.map(item => ({
             product: item.productId,
             quantity: item.quantity,
             pricePerUnit: item.pricePerUnit,
-            total: item.quantity * item.pricePerUnit
+            taxPerUnit: item.taxPerUnit || 0,
+            total: (item.quantity * (item.pricePerUnit + (item.taxPerUnit || 0)))
         }));
-        bill.totalAmount = req.body.items.reduce((sum, item) => 
-            sum + (item.quantity * item.pricePerUnit), 0);
+        bill.items = newItems;
+        const newSubtotal = newItems.reduce((sum, item) => sum + item.total, 0);
+        const newDiscount = Number(req.body.discount) || 0;
+        const newReceived = Number(req.body.receivedAmount) || 0;
+        bill.totalAmount = Math.max(newSubtotal - newDiscount, 0);
+        bill.discount = newDiscount;
+        bill.receivedAmount = newReceived;
         bill.billType = req.body.billType;
         bill.paymentStatus = req.body.paymentStatus;
         bill.notes = req.body.notes;
